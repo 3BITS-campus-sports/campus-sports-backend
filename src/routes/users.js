@@ -73,61 +73,63 @@ function normalizePhone(phone) {
   return phone ? phone.trim() : null;
 }
 
-// PUT /api/v1/users/me/settings - Salvare preferinte proprii utilizator (v1.0: KAN-81, KAN-85)
-// Disponibil pentru orice utilizator autentificat (nu necesita rol ADMIN)
+/**
+ * Salveaza preferintele utilizatorului autentificat in profilul PostgreSQL (KAN-81, KAN-85).
+ * Utilizatorul poate modifica doar propriile preferinte: limba, moneda, tema si intervalul de reminder.
+ * Identitatea este preluata din tokenul JWT, nu din date trimise de client.
+ */
 router.put('/me/settings', requireAuth, async (req, res, next) => {
+  const {
+    preferredLanguage,
+    preferredCurrency,
+    darkMode,
+    reminderMinutesBefore
+  } = req.body || {};
+  const updates = [];
+  const replacements = { userId: req.user.id };
+
+  if (preferredLanguage !== undefined) {
+    if (!['ro', 'en'].includes(preferredLanguage)) {
+      return sendBadRequest(res, 'Limba preferată trebuie să fie ro sau en.');
+    }
+    updates.push('preferred_language = :preferredLanguage');
+    replacements.preferredLanguage = preferredLanguage;
+  }
+
+  if (preferredCurrency !== undefined) {
+    if (!['RON', 'EUR'].includes(preferredCurrency)) {
+      return sendBadRequest(res, 'Moneda preferată trebuie să fie RON sau EUR.');
+    }
+    updates.push('preferred_currency = :preferredCurrency');
+    replacements.preferredCurrency = preferredCurrency;
+  }
+
+  if (darkMode !== undefined) {
+    if (typeof darkMode !== 'boolean') {
+      return sendBadRequest(res, 'Câmpul darkMode trebuie să fie boolean.');
+    }
+    updates.push('dark_mode = :darkMode');
+    replacements.darkMode = darkMode;
+  }
+
+  if (reminderMinutesBefore !== undefined) {
+    if (reminderMinutesBefore !== null) {
+      const mins = Number(reminderMinutesBefore);
+      if (!Number.isInteger(mins) || mins < 15 || mins > 180) {
+        return sendBadRequest(res, 'Intervalul de reminder trebuie să fie între 15 și 180 de minute (sau null pentru dezactivare).');
+      }
+      replacements.reminderMinutesBefore = mins;
+    } else {
+      replacements.reminderMinutesBefore = null;
+    }
+    updates.push('reminder_minutes_before = :reminderMinutesBefore');
+  }
+
+  if (updates.length === 0) {
+    return sendBadRequest(res, 'Trimite cel puțin o preferință de actualizat.');
+  }
+
   try {
-    const {
-      preferredLanguage,
-      preferredCurrency,
-      darkMode,
-      reminderMinutesBefore
-    } = req.body || {};
-
-    const updates = [];
-    const replacements = { userId: req.user.id };
-
-    if (preferredLanguage !== undefined) {
-      if (!['ro', 'en'].includes(preferredLanguage)) {
-        return sendBadRequest(res, 'Limba preferată trebuie să fie ro sau en.');
-      }
-      updates.push('preferred_language = :preferredLanguage');
-      replacements.preferredLanguage = preferredLanguage;
-    }
-
-    if (preferredCurrency !== undefined) {
-      if (!['RON', 'EUR'].includes(preferredCurrency)) {
-        return sendBadRequest(res, 'Moneda preferată trebuie să fie RON sau EUR.');
-      }
-      updates.push('preferred_currency = :preferredCurrency');
-      replacements.preferredCurrency = preferredCurrency;
-    }
-
-    if (darkMode !== undefined) {
-      if (typeof darkMode !== 'boolean') {
-        return sendBadRequest(res, 'Câmpul darkMode trebuie să fie boolean.');
-      }
-      updates.push('dark_mode = :darkMode');
-      replacements.darkMode = darkMode;
-    }
-
-    if (reminderMinutesBefore !== undefined) {
-      if (reminderMinutesBefore !== null) {
-        const mins = Number(reminderMinutesBefore);
-        if (!Number.isInteger(mins) || mins < 15 || mins > 180) {
-          return sendBadRequest(res, 'Intervalul de reminder trebuie să fie între 15 și 180 de minute (sau null pentru dezactivare).');
-        }
-        replacements.reminderMinutesBefore = mins;
-      } else {
-        replacements.reminderMinutesBefore = null;
-      }
-      updates.push('reminder_minutes_before = :reminderMinutesBefore');
-    }
-
-    if (updates.length === 0) {
-      return sendBadRequest(res, 'Trimite cel puțin o preferință de actualizat.');
-    }
-
     const [rows] = await sequelize.query(
       `UPDATE users
        SET ${updates.join(', ')}
@@ -137,20 +139,22 @@ router.put('/me/settings', requireAuth, async (req, res, next) => {
     );
 
     if (!rows.length) {
-      return res.status(404).json({ error: { code: 'SB404', message: 'Utilizator inexistent.' } });
+      return res.status(404).json({
+        error: { code: 'SB404', message: 'Utilizator inexistent.' }
+      });
     }
 
-    const r = rows[0];
-    res.json({
+    const saved = rows[0];
+    return res.json({
       settings: {
-        preferredLanguage: r.preferred_language,
-        preferredCurrency: r.preferred_currency,
-        darkMode: r.dark_mode,
-        reminderMinutesBefore: r.reminder_minutes_before
+        preferredLanguage: saved.preferred_language,
+        preferredCurrency: saved.preferred_currency,
+        darkMode: saved.dark_mode,
+        reminderMinutesBefore: saved.reminder_minutes_before
       }
     });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 
