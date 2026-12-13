@@ -73,6 +73,73 @@ function normalizePhone(phone) {
   return phone ? phone.trim() : null;
 }
 
+/**
+ * Salveaza preferintele utilizatorului autentificat in profilul PostgreSQL.
+ * Utilizatorul poate modifica doar propriile preferinte: limba, moneda si tema.
+ * Identitatea este preluata din tokenul JWT, nu din date trimise de client.
+ */
+router.put('/me/settings', requireAuth, async (req, res, next) => {
+  const { preferredLanguage, preferredCurrency, darkMode } = req.body || {};
+  const updates = [];
+  const replacements = { userId: req.user.id };
+
+  if (preferredLanguage !== undefined) {
+    if (!['ro', 'en'].includes(preferredLanguage)) {
+      return sendBadRequest(res, 'Limba preferata trebuie sa fie ro sau en.');
+    }
+    updates.push('preferred_language = :preferredLanguage');
+    replacements.preferredLanguage = preferredLanguage;
+  }
+
+  if (preferredCurrency !== undefined) {
+    if (!['RON', 'EUR'].includes(preferredCurrency)) {
+      return sendBadRequest(res, 'Moneda preferata trebuie sa fie RON sau EUR.');
+    }
+    updates.push('preferred_currency = :preferredCurrency');
+    replacements.preferredCurrency = preferredCurrency;
+  }
+
+  if (darkMode !== undefined) {
+    if (typeof darkMode !== 'boolean') {
+      return sendBadRequest(res, 'Campul darkMode trebuie sa fie boolean.');
+    }
+    updates.push('dark_mode = :darkMode');
+    replacements.darkMode = darkMode;
+  }
+
+  if (updates.length === 0) {
+    return sendBadRequest(res, 'Trimite cel putin o preferinta de actualizat.');
+  }
+
+  try {
+    const [rows] = await sequelize.query(
+      `UPDATE users
+       SET ${updates.join(', ')}
+       WHERE user_id = :userId
+       RETURNING preferred_language, preferred_currency, dark_mode, reminder_minutes_before`,
+      { replacements }
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({
+        error: { code: 'SB404', message: 'Utilizator inexistent.' }
+      });
+    }
+
+    const saved = rows[0];
+    return res.json({
+      settings: {
+        preferredLanguage: saved.preferred_language,
+        preferredCurrency: saved.preferred_currency,
+        darkMode: saved.dark_mode,
+        reminderMinutesBefore: saved.reminder_minutes_before
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Toate rutele /users sunt doar pentru administrator: fara token -> 401, alt rol -> 403
 router.use(requireAuth, requireRole(['ADMIN']));
 
