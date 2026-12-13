@@ -74,18 +74,23 @@ function normalizePhone(phone) {
 }
 
 /**
- * Salveaza preferintele utilizatorului autentificat in profilul PostgreSQL.
- * Utilizatorul poate modifica doar propriile preferinte: limba, moneda si tema.
+ * Salveaza preferintele utilizatorului autentificat in profilul PostgreSQL (KAN-81, KAN-85).
+ * Utilizatorul poate modifica doar propriile preferinte: limba, moneda, tema si intervalul de reminder.
  * Identitatea este preluata din tokenul JWT, nu din date trimise de client.
  */
 router.put('/me/settings', requireAuth, async (req, res, next) => {
-  const { preferredLanguage, preferredCurrency, darkMode } = req.body || {};
+  const {
+    preferredLanguage,
+    preferredCurrency,
+    darkMode,
+    reminderMinutesBefore
+  } = req.body || {};
   const updates = [];
   const replacements = { userId: req.user.id };
 
   if (preferredLanguage !== undefined) {
     if (!['ro', 'en'].includes(preferredLanguage)) {
-      return sendBadRequest(res, 'Limba preferata trebuie sa fie ro sau en.');
+      return sendBadRequest(res, 'Limba preferată trebuie să fie ro sau en.');
     }
     updates.push('preferred_language = :preferredLanguage');
     replacements.preferredLanguage = preferredLanguage;
@@ -93,7 +98,7 @@ router.put('/me/settings', requireAuth, async (req, res, next) => {
 
   if (preferredCurrency !== undefined) {
     if (!['RON', 'EUR'].includes(preferredCurrency)) {
-      return sendBadRequest(res, 'Moneda preferata trebuie sa fie RON sau EUR.');
+      return sendBadRequest(res, 'Moneda preferată trebuie să fie RON sau EUR.');
     }
     updates.push('preferred_currency = :preferredCurrency');
     replacements.preferredCurrency = preferredCurrency;
@@ -101,14 +106,27 @@ router.put('/me/settings', requireAuth, async (req, res, next) => {
 
   if (darkMode !== undefined) {
     if (typeof darkMode !== 'boolean') {
-      return sendBadRequest(res, 'Campul darkMode trebuie sa fie boolean.');
+      return sendBadRequest(res, 'Câmpul darkMode trebuie să fie boolean.');
     }
     updates.push('dark_mode = :darkMode');
     replacements.darkMode = darkMode;
   }
 
+  if (reminderMinutesBefore !== undefined) {
+    if (reminderMinutesBefore !== null) {
+      const mins = Number(reminderMinutesBefore);
+      if (!Number.isInteger(mins) || mins < 15 || mins > 180) {
+        return sendBadRequest(res, 'Intervalul de reminder trebuie să fie între 15 și 180 de minute (sau null pentru dezactivare).');
+      }
+      replacements.reminderMinutesBefore = mins;
+    } else {
+      replacements.reminderMinutesBefore = null;
+    }
+    updates.push('reminder_minutes_before = :reminderMinutesBefore');
+  }
+
   if (updates.length === 0) {
-    return sendBadRequest(res, 'Trimite cel putin o preferinta de actualizat.');
+    return sendBadRequest(res, 'Trimite cel puțin o preferință de actualizat.');
   }
 
   try {
@@ -140,7 +158,7 @@ router.put('/me/settings', requireAuth, async (req, res, next) => {
   }
 });
 
-// Toate rutele /users sunt doar pentru administrator: fara token -> 401, alt rol -> 403
+// Toate rutele /users de administrare sunt doar pentru administrator: fara token -> 401, alt rol -> 403
 router.use(requireAuth, requireRole(['ADMIN']));
 
 // GET /api/v1/users - Listare utilizatori din PostgreSQL (Admin)
